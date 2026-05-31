@@ -1,0 +1,82 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function hasEmail(email) {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == email;
+    }
+
+    function isTeacherOf(studentId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/teacherStudents/$(request.auth.uid)/students/$(studentId));
+    }
+
+    function hasTeacherInvite(studentEmail, teacherId) {
+      return signedIn()
+        && studentEmail is string
+        && hasEmail(studentEmail)
+        && exists(/databases/$(database)/documents/teacherInvites/$(studentEmail)/teachers/$(teacherId));
+    }
+
+    function isInvitedStudent(studentId, teacherId) {
+      return isSelf(studentId)
+        && request.resource.data.teacherId == teacherId
+        && hasTeacherInvite(request.resource.data.invitedStudentEmail, teacherId);
+    }
+
+    match /emailIndex/{email} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn() && request.resource.data.uid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read: if isSelf(userId) || isTeacherOf(userId);
+      allow create, update: if isSelf(userId);
+
+      match /logs/{logId} {
+        allow read: if isSelf(userId) || isTeacherOf(userId);
+        allow create, update: if isSelf(userId) || isTeacherOf(userId);
+      }
+
+      match /submissions/{submissionId} {
+        allow read: if isSelf(userId) || isTeacherOf(userId);
+        allow create: if isSelf(userId);
+        allow update: if isSelf(userId) || isTeacherOf(userId);
+      }
+
+      match /assignments/{assignmentId} {
+        allow read: if isSelf(userId) || isTeacherOf(userId);
+        allow create, update: if isSelf(userId) || isTeacherOf(userId);
+        allow delete: if isTeacherOf(userId) && resource.data.teacherId == request.auth.uid;
+      }
+    }
+
+    match /teacherStudents/{teacherId}/students/{studentId} {
+      allow read: if signedIn() && request.auth.uid == teacherId;
+      allow create, update: if (signedIn() && request.auth.uid == teacherId)
+        || isInvitedStudent(studentId, teacherId);
+    }
+
+    match /studentTeachers/{studentId}/teachers/{teacherId} {
+      allow read: if isSelf(studentId) || (signedIn() && request.auth.uid == teacherId);
+      allow create, update: if (signedIn() && request.auth.uid == teacherId)
+        || isInvitedStudent(studentId, teacherId);
+    }
+
+    match /teacherInvites/{studentEmail}/teachers/{teacherId} {
+      allow read: if hasEmail(studentEmail) || (signedIn() && request.auth.uid == teacherId);
+      allow create, update: if signedIn() && request.auth.uid == teacherId;
+    }
+  }
+}
